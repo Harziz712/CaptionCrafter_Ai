@@ -3,6 +3,7 @@ import { handleGenerate } from "../server/handler";
 
 const brief = { action: "generate", topic: "A new shop", tone: "Witty", platform: "X", language: "English" };
 const env = { GEMINI_API_KEY: "test-key" };
+const PRIVATE = /gemini|google|api.?key|model/i;
 let visitor = 0;
 
 const send = (body: unknown, headers: Record<string, string> = {}) =>
@@ -57,20 +58,46 @@ describe("POST /api/generate", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("explains a missing key", async () => {
+  it("reports a missing key in the log, not to the visitor", async () => {
     const response = await handleGenerate(
       new Request("http://localhost", { method: "POST", body: JSON.stringify(brief) }),
       {},
     );
     expect(response.status).toBe(503);
-    expect((await response.json()).error).toContain("GEMINI_API_KEY");
+    expect((await response.json()).error).not.toMatch(PRIVATE);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("GEMINI_API_KEY"));
   });
 
-  it("passes on quota problems and handles incomplete replies", async () => {
-    vi.stubGlobal("fetch", geminiSays({}, 429));
-    expect((await send(brief)).status).toBe(429);
-    vi.stubGlobal("fetch", geminiSays({ question: { text: "Only one", hashtags: [] } }));
-    expect((await send(brief)).status).toBe(502);
+  it("uses the second model when the first is slow or busy", async () => {
+    const caption = { text: "Hi", hashtags: [] };
+    const good = geminiSays({ question: caption, story: caption, bold: caption });
+    for (const fail of [
+      async () => new Response("busy", { status: 503 }),
+      async () => new Response("quota", { status: 429 }),
+      async () => Promise.reject(new DOMException("slow", "TimeoutError")),
+    ]) {
+      const fetchMock = vi.fn(async (): Promise<Response> => good()).mockImplementationOnce(fail);
+      vi.stubGlobal("fetch", fetchMock);
+      expect((await send(brief)).status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("never names the provider or its settings to visitors", async () => {
+    const problems = [
+      ...[400, 401, 403, 404, 429, 500, 503].map(
+        (status) => async () => new Response("Gemini says GEMINI_API_KEY is wrong", { status }),
+      ),
+      async () => Promise.reject(new Error("generativelanguage.googleapis.com unreachable")),
+      async () => new Response("{}"),
+      geminiSays({ question: { text: "Only one", hashtags: [] } }),
+    ];
+    for (const problem of problems) {
+      vi.stubGlobal("fetch", vi.fn(problem));
+      const response = await send(brief);
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      expect(await response.text()).not.toMatch(PRIVATE);
+    }
   });
 
   it("limits how often one visitor can ask", async () => {

@@ -62,6 +62,8 @@ Never commit your key. Add it in your host's dashboard instead.
 
 **Vercel:** import the repo and add `GEMINI_API_KEY` under Environment Variables.
 
+If captions fail, visitors see a short, neutral message. The real reason is in your server log.
+
 The built-in rate limit is 12 requests a minute per visitor, counted per server instance. Before heavy traffic, move it to a shared store and set a spending limit on your Google account.
 
 ## Built with
