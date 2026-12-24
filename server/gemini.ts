@@ -98,7 +98,7 @@ export async function runGemini(
 ): Promise<CaptionSet | Caption> {
   const key = env.GEMINI_API_KEY;
   if (!key) {
-    throw new RequestError(503, "No API key yet. Add GEMINI_API_KEY to .env.local and restart.");
+    throw new RequestError(503, "No API key yet. Add GEMINI_API_KEY to .env.local, or to your host's environment variables, then restart.");
   }
 
   const model = env.GEMINI_MODEL || DEFAULT_MODEL;

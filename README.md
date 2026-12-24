@@ -34,6 +34,7 @@ npm run dev
 | `npm test` | Runs the tests |
 | `npm run lint` | Checks the code style |
 | `npm run build` | Type-checks and builds for production |
+| `npm start` | Runs the built app, as Render does |
 
 ## How it fits together
 
@@ -49,7 +50,17 @@ The browser never sees the API key. It calls `/api/generate`, and the server add
 
 ## Deploy
 
-Import the repo into Vercel and add `GEMINI_API_KEY` under Environment Variables. On another host, pass a standard `Request` to `handleGenerate` in `server/handler.ts`.
+Never commit your key. Add it in your host's dashboard instead.
+
+**Render:** create a **Web Service**, not a Static Site, because the API needs a running server.
+
+| Setting | Value |
+| --- | --- |
+| Build command | `npm ci --include=dev && npm run build` |
+| Start command | `npm start` |
+| Environment variable | `GEMINI_API_KEY` |
+
+**Vercel:** import the repo and add `GEMINI_API_KEY` under Environment Variables.
 
 The built-in rate limit is 12 requests a minute per visitor, counted per server instance. Before heavy traffic, move it to a shared store and set a spending limit on your Google account.
 
