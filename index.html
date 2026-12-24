@@ -2,21 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-
-    <!-- SEO Meta Tags -->
-    <title>CaptionCrafter.AI</title>
-    <meta name="description" content="CaptionCrafter.AI helps you instantly generate catchy, tailored captions for all your social media platforms using AI. Boost engagement with just a click." />
-    <meta name="keywords" content="AI caption generator, social media captions, Instagram captions, Twitter captions, LinkedIn posts, CaptionCrafter, generate captions with AI" />
-    <meta name="author" content="CaptionCrafter.AI" />
-    <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+    <title>CaptionCrafter: captions with a stronger first line</title>
+    <meta name="description" content="Describe your post and get three captions for Instagram, LinkedIn, TikTok and more. See exactly what followers read before they tap “more”." />
+    <meta name="theme-color" content="#dfe2ff" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <script>
+      // Runs before first paint so the page never flashes the wrong theme.
+      (function () {
+        var saved = null;
+        try { saved = localStorage.getItem("captioncrafter:theme"); } catch (e) {}
+        var dark = saved ? saved === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+        document.documentElement.classList.toggle("dark", dark);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
-</html> 
+</html>
