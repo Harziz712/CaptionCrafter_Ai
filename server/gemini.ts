@@ -8,8 +8,14 @@ import {
 } from "../shared/options.js";
 import { RequestError } from "./validate.js";
 
-const DEFAULT_MODEL = "gemini-3.8-flash";
-const TIMEOUT_MS = 45_000;
+// Flash-Lite answers fastest. The second model steps in when it is busy or slow.
+const MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+const TIMEOUT_MS = 20_000;
+
+// Visitors see these messages, so they never name the AI provider or the
+// server's settings. The real cause goes to the server log instead.
+const UNAVAILABLE = "Captions aren't available right now. Please try again later.";
+const BUSY = "The caption writer is busy right now. Try again in a minute.";
 
 const captionSchema = {
   type: "object",
@@ -64,7 +70,7 @@ export function buildPrompt(request: GenerateRequest): string {
 export function cleanCaption(value: unknown, maxHashtags: number): Caption {
   const raw = (value ?? {}) as { text?: unknown; hashtags?: unknown };
   const text = typeof raw.text === "string" ? raw.text.trim() : "";
-  if (!text) throw new RequestError(502, "The AI sent back an empty caption. Try again.");
+  if (!text) throw new RequestError(502, "One of the captions came back empty. Try again.");
 
   const tags = Array.isArray(raw.hashtags) ? raw.hashtags : [];
   const hashtags = tags
@@ -79,17 +85,27 @@ interface GeminiReply {
   candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
 }
 
-function explainFailure(status: number): RequestError {
-  if (status === 429) {
-    return new RequestError(429, "The Gemini quota is used up for now. Wait a minute, then try again.");
+async function callModel(model: string, key: string, body: string): Promise<Response | null> {
+  const started = Date.now();
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      },
+    );
+    if (response.ok) return response;
+    console.error(`${model} answered ${response.status}:`, (await response.text()).slice(0, 500));
+    // A bad key or request fails the same way on every model.
+    if ([400, 401, 403].includes(response.status)) throw new RequestError(502, UNAVAILABLE);
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    console.error(`${model} failed after ${Date.now() - started}ms:`, error);
   }
-  if (status === 400 || status === 401 || status === 403) {
-    return new RequestError(502, "Gemini rejected the request. Check GEMINI_API_KEY on the server.");
-  }
-  if (status === 404) {
-    return new RequestError(502, "That Gemini model isn't available. Check GEMINI_MODEL on the server.");
-  }
-  return new RequestError(502, "Gemini is having trouble right now. Try again in a moment.");
+  return null;
 }
 
 export async function runGemini(
@@ -98,39 +114,33 @@ export async function runGemini(
 ): Promise<CaptionSet | Caption> {
   const key = env.GEMINI_API_KEY;
   if (!key) {
-    throw new RequestError(503, "No API key yet. Add GEMINI_API_KEY to .env.local, or to your host's environment variables, then restart.");
+    console.error("GEMINI_API_KEY is missing. Add it to .env.local or your host's environment variables.");
+    throw new RequestError(503, UNAVAILABLE);
   }
 
-  const model = env.GEMINI_MODEL || DEFAULT_MODEL;
-  let response: Response;
-  try {
-    response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: buildPrompt(request) }] }],
-          generationConfig: {
-            responseFormat: {
-              text: {
-                mimeType: "APPLICATION_JSON",
-                schema: request.action === "generate" ? setSchema : captionSchema,
-              },
-            },
-          },
-        }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+  const body = JSON.stringify({
+    contents: [{ parts: [{ text: buildPrompt(request) }] }],
+    generationConfig: {
+      // Captions don't need long reasoning, and both models accept "low".
+      thinkingConfig: { thinkingLevel: "low" },
+      responseFormat: {
+        text: {
+          mimeType: "APPLICATION_JSON",
+          schema: request.action === "generate" ? setSchema : captionSchema,
+        },
       },
-    );
-  } catch {
-    throw new RequestError(504, "Gemini took too long to answer. Try again.");
-  }
+    },
+  });
 
-  if (!response.ok) {
-    console.error("Gemini error", response.status, (await response.text()).slice(0, 500));
-    throw explainFailure(response.status);
+  const models = env.GEMINI_MODEL
+    ? [env.GEMINI_MODEL, ...MODELS.filter((model) => model !== env.GEMINI_MODEL)].slice(0, 2)
+    : MODELS;
+  let response: Response | null = null;
+  for (const model of models) {
+    response = await callModel(model, key, body);
+    if (response) break;
   }
+  if (!response) throw new RequestError(503, BUSY);
 
   const reply = (await response.json()) as GeminiReply;
   const output = (reply.candidates?.[0]?.content?.parts ?? [])
@@ -138,14 +148,14 @@ export async function runGemini(
     .map((part) => part.text ?? "")
     .join("");
   if (!output) {
-    throw new RequestError(422, "Gemini declined to write about that. Try describing it differently.");
+    throw new RequestError(422, "No caption came back for that. Try describing your post differently.");
   }
 
   let data: Record<string, unknown>;
   try {
     data = JSON.parse(output);
   } catch {
-    throw new RequestError(502, "The AI sent back something unreadable. Try again.");
+    throw new RequestError(502, "The captions came back garbled. Try again.");
   }
 
   const { hashtags } = getPlatform(request.platform);
